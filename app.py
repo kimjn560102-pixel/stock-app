@@ -1,3 +1,4 @@
+import altair as alt
 import FinanceDataReader as fdr
 import numpy as np
 import pandas as pd
@@ -35,6 +36,11 @@ def analyze(c):
     return knn(x, t, f[-1]), np.mean(err), np.mean(zero)
 
 
+st.markdown("""<style>
+h1 {font-size: 1.5rem !important;}
+h3 {font-size: 1.2rem !important;}
+[data-testid="stMetricValue"] {font-size: 1.4rem !important;}
+</style>""", unsafe_allow_html=True)
 st.title("주식 분석 (머신러닝기법)")
 st.write("**사용 기법: k-최근접 이웃(k-NN)**  \n"
          "하루 등락률, 5거래일 등락률, 20일 평균 대비 위치가 오늘과 비슷했던 "
@@ -65,7 +71,14 @@ if st.button("분석하기", type="primary"):
     price = c.iloc[-1]
     st.subheader(f"{code if name == '직접 입력' else name}")
     st.caption(f"기준일 {c.index[-1]:%Y-%m-%d} (마지막 데이터 날짜, 실시간 아님)")
-    st.line_chart(c.tail(250))
+    # 손가락으로 건드려도 확대되지 않는 고정 그래프
+    g = pd.DataFrame({"날짜": c.index, "종가": c.to_numpy()}).tail(250)
+    st.altair_chart(
+        alt.Chart(g).mark_line().encode(
+            x=alt.X("날짜:T", title=None, axis=alt.Axis(format="%y.%m", tickCount=5)),
+            y=alt.Y("종가:Q", title=None, scale=alt.Scale(zero=False),
+                    axis=alt.Axis(format="~s"))),
+        width="stretch")
 
     a, b = st.columns(2)
     a.metric("최근가", f"{price:,.0f}원")
@@ -74,7 +87,7 @@ if st.button("분석하기", type="primary"):
 
     color = "#2f7de1" if pred > 0 else "#e0443e" if pred < 0 else "inherit"
     st.markdown(
-        f"5거래일 뒤 예상 수익률<br><b style='font-size:2rem;color:{color}'>"
+        f"5거래일 뒤 예상 수익률<br><b style='font-size:1.4rem;color:{color}'>"
         f"{pred:+.2f}%</b>", unsafe_allow_html=True)
     x, z = st.columns(2)
     x.metric("과거 평균 오차", f"{err:.2f}%p")
