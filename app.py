@@ -22,9 +22,15 @@ def knn(x, y, now, k=30):
 
 
 @st.cache_data
-def analyze(c):
+def analyze(c, market=None):
     f = pd.DataFrame({"r1": c.pct_change(), "r5": c.pct_change(5),
-                      "gap20": c / c.rolling(20).mean() - 1}).to_numpy()[19:]
+                      "gap20": c / c.rolling(20).mean() - 1})
+    if market is not None:
+        # 같은 날짜까지의 코스피 값만 사용
+        m = market.reindex(c.index, method="ffill")
+        f["k1"] = m.pct_change()
+        f["k5"] = m.pct_change(5)
+    f = f.to_numpy()[19:]
     y = ((c.shift(-5) / c - 1) * 100).to_numpy()[19:]
     x, t = f[:-5], y[:-5]
     err, zero = [], []
@@ -96,3 +102,21 @@ if st.button("분석하기", type="primary"):
         st.warning('"변화 없음"으로 찍는 것보다 낫지 않아 믿기 어려워요.')
     else:
         st.warning("오차가 조금 작아도 우연일 수 있어요.")
+
+    st.subheader("코스피 지수를 힌트로 추가하면?")
+    try:
+        k_pred, k_err, _ = analyze(c, load("KS11"))
+    except Exception as e:
+        st.info(f"코스피 데이터를 가져오지 못했어요. ({e})")
+    else:
+        st.table(pd.DataFrame(
+            {"예상 수익률": [f"{pred:+.2f}%", f"{k_pred:+.2f}%"],
+             "평균 오차": [f"{err:.2f}%p", f"{k_err:.2f}%p"]},
+            index=["추가 전", "코스피 추가"]))
+        diff = err - k_err
+        if round(diff, 2) > 0:
+            st.write(f"오차가 {diff:.2f}%p 줄었어요. 우연일 수 있어 여러 종목에서 확인하세요.")
+        elif round(diff, 2) < 0:
+            st.write(f"오차가 {-diff:.2f}%p 늘었어요. 이 종목에는 도움이 안 됐어요.")
+        else:
+            st.write("오차 차이가 거의 없어요.")
