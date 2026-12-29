@@ -47,7 +47,7 @@ def pick(name):
     st.session_state["target"] = name
 
 
-@st.cache_data(ttl=600)
+@st.cache_data(ttl=600, max_entries=20)
 def load(code):
     d = fdr.DataReader(code, "2021-01-01")
     return d["Close"][d["Close"] > 0]
@@ -60,7 +60,7 @@ def knn(x, y, now, k=30):
     return y[np.argsort(dist)[:k]].mean()
 
 
-@st.cache_data
+@st.cache_data(ttl=3600, max_entries=40)
 def analyze(c, market=None):
     f = pd.DataFrame({"r1": c.pct_change(), "r5": c.pct_change(5),
                       "gap20": c / c.rolling(20).mean() - 1})
