@@ -4,8 +4,47 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-STOCKS = {"SK하이닉스": "000660", "삼성전자": "005930", "현대차": "005380",
-          "NAVER": "035420", "카카오": "035720", "현대글로비스": "086280"}
+# 최근 종목을 이 휴대폰 브라우저에 저장하고 불러오는 작은 부품
+STORE_JS = """
+export default function({ data, setStateValue }) {
+  const key = "recent-stocks";
+  if (data === null) {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(key)) || []; } catch (e) {}
+    setStateValue("stored", list);
+  } else {
+    try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) {}
+  }
+}
+"""
+store = st.components.v2.component("recent_store", js=STORE_JS)
+
+
+@st.cache_data(ttl=86400)
+def listing():
+    for market in ("KRX", "KRX-DESC"):
+        try:
+            t = fdr.StockListing(market)
+            return dict(zip(t["Name"], t["Code"].astype(str)))
+        except Exception as e:
+            error = e
+    raise error
+
+
+def find(text):
+    key = text.replace(" ", "").upper()
+    if len(key) == 6 and key[:5].isdigit():
+        return key, key, []
+    table = listing()
+    for name, code in table.items():
+        if name.replace(" ", "").upper() == key:
+            return name, code, []
+    similar = [n for n in table if key in n.replace(" ", "").upper()]
+    return None, None, similar[:8]
+
+
+def pick(name):
+    st.session_state["target"] = name
 
 
 @st.cache_data(ttl=600)
@@ -53,16 +92,46 @@ st.write("**사용 기법: k-최근접 이웃(k-NN)**  \n"
          "과거 30일을 찾아, 그 뒤 5거래일 수익률을 평균 냅니다. "
          "학습용이며 투자 신호가 아닙니다.")
 
-name = st.selectbox("종목", list(STOCKS) + ["직접 입력"])
-if name == "직접 입력":
-    code = st.text_input("종목코드 6자리").strip().upper()
-else:
-    code = STOCKS[name]
+with st.form("search"):
+    typed = st.text_input("종목 이름", placeholder="예: 삼성전자")
+    submitted = st.form_submit_button("분석하기", type="primary")
+recent_box = st.container()
 
-if st.button("분석하기", type="primary"):
-    if len(code) != 6:
-        st.warning("종목코드 6자리를 입력해 주세요.")
-        st.stop()
+target = st.session_state.pop("target", None)
+if submitted:
+    target = typed.strip()
+    if not target:
+        st.warning("종목 이름을 입력해 주세요.")
+
+name = code = None
+if target:
+    try:
+        name, code, similar = find(target)
+    except Exception as e:
+        st.error(f"종목 목록을 가져오지 못했어요. 6자리 코드를 입력해 보세요. ({e})")
+    else:
+        if code is None:
+            st.warning("같은 이름의 종목이 없어요.")
+            if similar:
+                st.write("혹시 이 종목인가요? " + ", ".join(similar))
+
+recent = st.session_state.get("recent")
+if code:
+    recent = ([name] + [x for x in (recent or []) if x != name])[:5]
+    st.session_state["recent"] = recent
+
+result = store(data=recent, key="store", on_stored_change=lambda: None)
+if recent is None and result.stored is not None:
+    st.session_state["recent"] = list(result.stored)[:5]
+    st.rerun()
+
+with recent_box:
+    if recent:
+        st.caption("최근 분석한 종목")
+        for x in recent:
+            st.button(x, key=f"recent_{x}", on_click=pick, args=(x,))
+
+if code:
     try:
         with st.spinner("분석 중이에요"):
             c = load(code)
@@ -75,7 +144,7 @@ if st.button("분석하기", type="primary"):
         st.stop()
 
     price = c.iloc[-1]
-    st.subheader(f"{code if name == '직접 입력' else name}")
+    st.subheader(name)
     st.caption(f"기준일 {c.index[-1]:%Y-%m-%d} (마지막 데이터 날짜, 실시간 아님)")
     # 손가락으로 건드려도 확대되지 않는 고정 그래프
     g = pd.DataFrame({"날짜": c.index, "종가": c.to_numpy()}).tail(250)
