@@ -156,7 +156,7 @@ if code:
         width="stretch")
 
     a, b = st.columns(2)
-    a.metric("최근가", f"{price:,.0f}원")
+    a.metric(f"최근가 ({c.index[-1]:%Y-%m-%d})", f"{price:,.0f}원")
     b.metric("20일 평균 대비", f"{(price / c.tail(20).mean() - 1) * 100:+.2f}%")
     a.metric("1년 고점 대비", f"{(price / c.tail(252).max() - 1) * 100:+.2f}%")
 
