@@ -60,8 +60,8 @@ def knn(x, y, now, k=30):
     return y[np.argsort(dist)[:k]].mean()
 
 
-@st.cache_data(ttl=3600, max_entries=40)
-def analyze(c, market=None):
+@st.cache_data(ttl=3600, max_entries=80)
+def analyze(c, market=None, h=5):
     f = pd.DataFrame({"r1": c.pct_change(), "r5": c.pct_change(5),
                       "gap20": c / c.rolling(20).mean() - 1})
     if market is not None:
@@ -70,12 +70,12 @@ def analyze(c, market=None):
         f["k1"] = m.pct_change()
         f["k5"] = m.pct_change(5)
     f = f.to_numpy()[19:]
-    y = ((c.shift(-5) / c - 1) * 100).to_numpy()[19:]
-    x, t = f[:-5], y[:-5]
+    y = ((c.shift(-h) / c - 1) * 100).to_numpy()[19:]
+    x, t = f[:-h], y[:-h]
     err, zero = [], []
     for i in range(int(len(x) * 0.8), len(x)):
         # i일에 결과를 알 수 있었던 과거만 사용
-        p = knn(x[:i - 4], t[:i - 4], x[i])
+        p = knn(x[:i - h + 1], t[:i - h + 1], x[i])
         err.append(abs(p - t[i]))
         zero.append(abs(t[i]))
     return knn(x, t, f[-1]), np.mean(err), np.mean(zero)
@@ -89,7 +89,7 @@ h3 {font-size: 1.2rem !important;}
 st.title("주식 분석 (머신러닝기법)")
 st.write("**사용 기법: k-최근접 이웃(k-NN)**  \n"
          "하루 등락률, 5거래일 등락률, 20일 평균 대비 위치가 오늘과 비슷했던 "
-         "과거 30일을 찾아, 그 뒤 5거래일 수익률을 평균 냅니다. "
+         "과거 30일을 찾아, 그 뒤 5거래일·20거래일 수익률을 평균 냅니다. "
          "학습용이며 투자 신호가 아닙니다.")
 
 with st.form("search"):
@@ -138,7 +138,7 @@ if code:
             if len(c) < 300:
                 st.warning("거래일 300일 이상의 데이터가 필요해요.")
                 st.stop()
-            pred, err, zero = analyze(c)
+            results = {h: analyze(c, h=h) for h in (5, 20)}
     except Exception as e:
         st.error(f"분석하지 못했어요. 코드를 확인해 주세요. ({e})")
         st.stop()
@@ -160,32 +160,35 @@ if code:
     b.metric("20일 평균 대비", f"{(price / c.tail(20).mean() - 1) * 100:+.2f}%")
     a.metric("1년 고점 대비", f"{(price / c.tail(252).max() - 1) * 100:+.2f}%")
 
-    color = "#2f7de1" if pred > 0 else "#e0443e" if pred < 0 else "inherit"
-    st.markdown(
-        f"5거래일 뒤 예상 수익률<br><b style='font-size:1.4rem;color:{color}'>"
-        f"{pred:+.2f}%</b>", unsafe_allow_html=True)
-    x, z = st.columns(2)
-    x.metric("과거 평균 오차", f"{err:.2f}%p")
-    z.metric('"변화 없음" 오차', f"{zero:.2f}%p")
-    if err >= zero:
-        st.warning('"변화 없음"으로 찍는 것보다 낫지 않아 믿기 어려워요.')
-    else:
-        st.warning("오차가 조금 작아도 우연일 수 있어요.")
+    for h, tab in zip((5, 20), st.tabs(["5거래일 뒤", "20거래일 뒤"])):
+        pred, err, zero = results[h]
+        with tab:
+            color = "#2f7de1" if pred > 0 else "#e0443e" if pred < 0 else "inherit"
+            st.markdown(
+                f"{h}거래일 뒤 예상 수익률<br><b style='font-size:1.4rem;color:{color}'>"
+                f"{pred:+.2f}%</b>", unsafe_allow_html=True)
+            x, z = st.columns(2)
+            x.metric("과거 평균 오차", f"{err:.2f}%p")
+            z.metric('"변화 없음" 오차', f"{zero:.2f}%p")
+            if err >= zero:
+                st.warning('"변화 없음"으로 찍는 것보다 낫지 않아 믿기 어려워요.')
+            else:
+                st.warning("오차가 조금 작아도 우연일 수 있어요.")
 
-    st.subheader("코스피 지수를 힌트로 추가하면?")
-    try:
-        k_pred, k_err, _ = analyze(c, load("KS11"))
-    except Exception as e:
-        st.info(f"코스피 데이터를 가져오지 못했어요. ({e})")
-    else:
-        st.table(pd.DataFrame(
-            {"예상 수익률": [f"{pred:+.2f}%", f"{k_pred:+.2f}%"],
-             "평균 오차": [f"{err:.2f}%p", f"{k_err:.2f}%p"]},
-            index=["추가 전", "코스피 추가"]))
-        diff = err - k_err
-        if round(diff, 2) > 0:
-            st.write(f"오차가 {diff:.2f}%p 줄었어요. 우연일 수 있어 여러 종목에서 확인하세요.")
-        elif round(diff, 2) < 0:
-            st.write(f"오차가 {-diff:.2f}%p 늘었어요. 이 종목에는 도움이 안 됐어요.")
-        else:
-            st.write("오차 차이가 거의 없어요.")
+            st.write("**코스피 지수를 힌트로 추가하면?**")
+            try:
+                k_pred, k_err, _ = analyze(c, load("KS11"), h)
+            except Exception as e:
+                st.info(f"코스피 데이터를 가져오지 못했어요. ({e})")
+                continue
+            st.table(pd.DataFrame(
+                {"예상 수익률": [f"{pred:+.2f}%", f"{k_pred:+.2f}%"],
+                 "평균 오차": [f"{err:.2f}%p", f"{k_err:.2f}%p"]},
+                index=["추가 전", "코스피 추가"]))
+            diff = err - k_err
+            if round(diff, 2) > 0:
+                st.write(f"오차가 {diff:.2f}%p 줄었어요. 우연일 수 있어요.")
+            elif round(diff, 2) < 0:
+                st.write(f"오차가 {-diff:.2f}%p 늘었어요. 도움이 안 됐어요.")
+            else:
+                st.write("오차 차이가 거의 없어요.")
